@@ -131,4 +131,4 @@ if migrate nss_app nss_app migrate > "$tmp/mixed-legacy.log" 2>&1; then
 fi
 grep -q 'Banco legado detectado' "$tmp/mixed-legacy.log"
 test "$(sql nss_app -c "SELECT count(*) FROM nss_schema.version WHERE component = 'analytics'")" = 0
-printf 'Schema 0001: alvos juntos e separados, grants, reexecução e proteção de versão conferidos.\n'
+printf 'Schema 0002: alvos juntos e separados, grants, reexecução e proteção de versão conferidos.\n'
