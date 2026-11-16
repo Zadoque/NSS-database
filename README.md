@@ -13,7 +13,7 @@ coerentes entre banco, Java e pipeline.
 
 Documentação e contrato do banco de dados da plataforma NSS (Sala de Situação de Saúde).
 
-Este repositório mantém a versão inicial 0001 dos schemas operacional e analítico, o provisionamento das roles e os testes do contrato do banco. O job central aplica cada componente ao banco configurado e registra o checksum em `nss_schema.version`. Schemas legados sem histórico central são rejeitados e exigem migração de dados própria.
+Este repositório mantém os schemas operacional e analítico, o provisionamento das roles e os testes do contrato do banco. A migration 0002 acrescenta `analytics.pipeline_metadata_current`, catálogo pequeno usado por `/metadata`, e `analytics.pipeline_metadata_history`, trilha imutável por `batch_id`. O job central aplica upgrades versionados e registra o checksum em `nss_schema.version`. Schemas legados sem histórico central são rejeitados e exigem migração de dados própria.
 
 ## Repositórios relacionados
 
@@ -33,6 +33,7 @@ flowchart LR
 
     DB --> A[analytics.fato_casos]
     DB --> C[analytics.pipeline_current_publication]
+    DB --> MC[analytics.pipeline_metadata_current]
     DB --> M[analytics.dim_municipio]
     DB --> U[users e sessões]
 ```
@@ -47,9 +48,10 @@ flowchart LR
 
 1. `analytics.fato_casos` é o read model analítico consumido pela API.
 2. `analytics.pipeline_current_publication` define o lote corrente por doença, ano e município.
-3. Consultas da API devem respeitar a publicação corrente e nunca misturar lotes antigos.
-4. Toda mudança de schema deve ter migration, teste e medição de impacto.
-5. Resultados de `EXPLAIN (ANALYZE, BUFFERS)` devem ser registrados quando uma consulta crítica for alterada.
+3. `analytics.pipeline_metadata_current` define anos, meses e escopos municipais disponíveis sem consultar a tabela fato.
+4. Consultas da API devem respeitar a publicação corrente e nunca misturar lotes antigos.
+5. Toda mudança de schema deve ter migration, teste e medição de impacto.
+6. Resultados de `EXPLAIN (ANALYZE, BUFFERS)` devem ser registrados quando uma consulta crítica for alterada.
 
 ## Modelo analítico estrela e consultas
 
@@ -90,7 +92,7 @@ consulta deve repetir a medição informando volume, hardware, filtros e cache.
 
 ```mermaid
 flowchart LR
-  D[Deployment] --> M[Database image 0001]
+  D[Deployment] --> M[Database image 0002]
   M --> P[(PostgreSQL)]
   P --> J[Java runtime]
   P --> PL[Pipeline analytics]
