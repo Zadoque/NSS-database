@@ -6,10 +6,11 @@ CREATE TABLE IF NOT EXISTS nss_schema.version (
     checksum TEXT NOT NULL,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-SELECT EXISTS (SELECT FROM nss_schema.version WHERE component = :'component') AS applied,
+SELECT EXISTS (SELECT FROM nss_schema.version WHERE component = :'component'
+                  AND version = :'version' AND checksum = :'checksum') AS applied,
        NOT EXISTS (
            SELECT FROM nss_schema.version WHERE component = :'component'
-             AND (version <> :'version' OR checksum <> :'checksum')
+             AND version = :'version' AND checksum <> :'checksum'
        ) AS compatible,
        :'component' = 'app' AS application \gset
 \if :compatible
@@ -23,6 +24,9 @@ GRANT CONNECT ON DATABASE :"target_db" TO :"migrator";
 
 \if :applied
 \else
+SELECT EXISTS (SELECT FROM nss_schema.version WHERE component = :'component') AS component_history \gset
+\if :component_history
+\else
 SELECT CASE :'component'
     WHEN 'app' THEN to_regclass('public.users') IS NOT NULL
                   OR to_regclass('public.user_first_access') IS NOT NULL
@@ -33,6 +37,7 @@ SELECT CASE :'component'
 END AS legacy \gset
 \if :legacy
 DO $$ BEGIN RAISE EXCEPTION 'Banco legado detectado. A migração foi abortada.'; END $$;
+\endif
 \endif
 \if :application
 GRANT USAGE, CREATE ON SCHEMA public TO :"migrator";
@@ -67,15 +72,23 @@ REVOKE ALL ON SCHEMA analytics, analytics_animal FROM :"analytics_reader", :"ana
 REVOKE ALL ON ALL TABLES IN SCHEMA analytics, analytics_animal FROM :"analytics_reader", :"analytics_writer", :"grafana";
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA analytics, analytics_animal FROM :"analytics_reader", :"analytics_writer", :"grafana";
 GRANT USAGE ON SCHEMA analytics TO :"analytics_reader", :"analytics_writer", :"grafana";
-GRANT SELECT ON analytics.fato_casos, analytics.dim_doenca, analytics.pipeline_current_publication,
-    analytics.pipeline_metadata_current, analytics.pipeline_metadata_history
+GRANT SELECT ON analytics.fato_casos, analytics.dim_doenca, analytics.pipeline_current_publication
     TO :"analytics_reader";
+SELECT to_regclass('analytics.pipeline_metadata_current') IS NOT NULL
+   AND to_regclass('analytics.pipeline_metadata_history') IS NOT NULL AS metadata_tables \gset
+\if :metadata_tables
+GRANT SELECT ON analytics.pipeline_metadata_current, analytics.pipeline_metadata_history
+    TO :"analytics_reader";
+\endif
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA analytics TO :"analytics_writer";
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA analytics TO :"analytics_writer";
 GRANT USAGE ON SCHEMA analytics_animal TO :"analytics_writer";
 GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.fato_esporo TO :"analytics_writer";
 GRANT USAGE ON SEQUENCE analytics_animal.fato_esporo_id_seq TO :"analytics_writer";
 GRANT SELECT ON analytics.pipeline_execution_metrics, analytics.pipeline_publications,
-    analytics.pipeline_current_publication, analytics.pipeline_metadata_current,
-    analytics.pipeline_metadata_history TO :"grafana";
+    analytics.pipeline_current_publication TO :"grafana";
+\if :metadata_tables
+GRANT SELECT ON analytics.pipeline_metadata_current, analytics.pipeline_metadata_history
+    TO :"grafana";
+\endif
 \endif

@@ -127,8 +127,15 @@ migrate_component() {
         SELECT COALESCE((SELECT version FROM nss_schema.version
                          WHERE component = '$component'), '0000')
     " 2>/dev/null || printf '0000')
-    for version in $(find "$root/migrations" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort); do
-        if [ -f "$root/migrations/$version/$component.sql" ]; then
+    if [ "$current" != 0000 ] && [ -f "$root/migrations/$current/$component.sql" ]; then
+        # Revalida o checksum da versão já instalada antes de aplicar um
+        # upgrade; um artefato alterado não pode passar silenciosamente.
+        apply_component "$target" "$component" "$current" "$migrator"
+    fi
+    for migration_dir in "$root"/migrations/*; do
+        [ -d "$migration_dir" ] || continue
+        version=${migration_dir##*/}
+        if [ -f "$migration_dir/$component.sql" ]; then
             if [ "$version" -gt "$current" ]; then
                 apply_component "$target" "$component" "$version" "$migrator"
             fi

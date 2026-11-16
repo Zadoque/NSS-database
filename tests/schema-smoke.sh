@@ -49,7 +49,7 @@ test "$before" = "$after"
 migrate nss_analytics nss_app provision
 migrate nss_analytics nss_app migrate
 test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:0001'
-test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:0001'
+test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:0002'
 test "$(sql nss_analytics -c "SELECT to_regclass('public.users') IS NULL AND NOT has_database_privilege('smoke_app', 'nss_analytics', 'CONNECT')")" = t
 test "$(sql nss_app -c "SELECT to_regnamespace('analytics') IS NULL AND NOT has_database_privilege('smoke_writer', 'nss_app', 'CONNECT')")" = t
 
@@ -58,7 +58,7 @@ DO $$
 BEGIN
   ASSERT (SELECT count(*) FROM nss_schema.version) = 2;
   ASSERT to_regclass('public.refresh_sessions') IS NULL;
-  ASSERT (SELECT count(*) FROM pg_tables WHERE schemaname = 'analytics') = 10;
+  ASSERT (SELECT count(*) FROM pg_tables WHERE schemaname = 'analytics') = 12;
   ASSERT EXISTS (SELECT FROM analytics.dim_unidade_saude WHERE cd_unidade='0000000');
   ASSERT EXISTS (SELECT FROM analytics.dim_classificacao WHERE codigo='NI');
   ASSERT EXISTS (SELECT FROM analytics.dim_evolucao WHERE codigo='NI');
@@ -71,6 +71,10 @@ BEGIN
   ASSERT has_table_privilege('smoke_grafana', 'analytics.pipeline_execution_metrics', 'SELECT');
   ASSERT has_table_privilege('smoke_grafana', 'analytics.pipeline_publications', 'SELECT');
   ASSERT has_table_privilege('smoke_grafana', 'analytics.pipeline_current_publication', 'SELECT');
+  ASSERT has_table_privilege('smoke_reader', 'analytics.pipeline_metadata_current', 'SELECT');
+  ASSERT has_table_privilege('smoke_reader', 'analytics.pipeline_metadata_history', 'SELECT');
+  ASSERT has_table_privilege('smoke_grafana', 'analytics.pipeline_metadata_current', 'SELECT');
+  ASSERT has_table_privilege('smoke_grafana', 'analytics.pipeline_metadata_history', 'SELECT');
   ASSERT NOT has_table_privilege('smoke_grafana', 'analytics.fato_casos', 'SELECT');
   ASSERT NOT has_table_privilege('smoke_grafana', 'analytics.pipeline_publications', 'UPDATE');
   ASSERT NOT has_schema_privilege('smoke_writer', 'analytics', 'CREATE');
