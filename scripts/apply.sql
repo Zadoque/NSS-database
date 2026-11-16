@@ -47,7 +47,9 @@ RESET ROLE;
 REVOKE CREATE ON DATABASE :"target_db" FROM :"migrator";
 \endif
 INSERT INTO nss_schema.version (component, version, checksum)
-VALUES (:'component', :'version', :'checksum');
+VALUES (:'component', :'version', :'checksum')
+ON CONFLICT (component) DO UPDATE
+SET version = EXCLUDED.version, checksum = EXCLUDED.checksum, applied_at = now();
 \endif
 
 \if :application
@@ -65,7 +67,8 @@ REVOKE ALL ON SCHEMA analytics, analytics_animal FROM :"analytics_reader", :"ana
 REVOKE ALL ON ALL TABLES IN SCHEMA analytics, analytics_animal FROM :"analytics_reader", :"analytics_writer", :"grafana";
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA analytics, analytics_animal FROM :"analytics_reader", :"analytics_writer", :"grafana";
 GRANT USAGE ON SCHEMA analytics TO :"analytics_reader", :"analytics_writer", :"grafana";
-GRANT SELECT ON analytics.fato_casos, analytics.dim_doenca, analytics.pipeline_current_publication
+GRANT SELECT ON analytics.fato_casos, analytics.dim_doenca, analytics.pipeline_current_publication,
+    analytics.pipeline_metadata_current, analytics.pipeline_metadata_history
     TO :"analytics_reader";
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA analytics TO :"analytics_writer";
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA analytics TO :"analytics_writer";
@@ -73,5 +76,6 @@ GRANT USAGE ON SCHEMA analytics_animal TO :"analytics_writer";
 GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.fato_esporo TO :"analytics_writer";
 GRANT USAGE ON SEQUENCE analytics_animal.fato_esporo_id_seq TO :"analytics_writer";
 GRANT SELECT ON analytics.pipeline_execution_metrics, analytics.pipeline_publications,
-    analytics.pipeline_current_publication TO :"grafana";
+    analytics.pipeline_current_publication, analytics.pipeline_metadata_current,
+    analytics.pipeline_metadata_history TO :"grafana";
 \endif

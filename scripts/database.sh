@@ -45,25 +45,20 @@ SQL
 }
 
 checksum_for() {
-    sha256sum "$root/migrations/0001/$1.sql" | cut -d ' ' -f 1
+    version=$1
+    component=$2
+    sha256sum "$root/migrations/$version/$component.sql" | cut -d ' ' -f 1
 }
 
 check_new_database() {
-    psql_db "$1" --set component="$2" --set checksum="$(checksum_for "$2")" <<'SQL'
+    psql_db "$1" --set component="$2" <<'SQL'
 SELECT to_regclass('nss_schema.version') IS NOT NULL AS history \gset
 \if :history
-SELECT EXISTS (SELECT FROM nss_schema.version WHERE component = :'component') AS applied,
-       NOT EXISTS (SELECT FROM nss_schema.version WHERE component = :'component'
-           AND (version <> '0001' OR checksum <> :'checksum')) AS compatible \gset
+SELECT EXISTS (SELECT FROM nss_schema.version WHERE component = :'component') AS registered \gset
 \else
-\set applied false
-\set compatible true
+\set registered false
 \endif
-\if :compatible
-\else
-DO $$ BEGIN RAISE EXCEPTION 'Versão ou checksum da configuração do NSS diverge.'; END $$;
-\endif
-\if :applied
+\if :registered
 \else
 SELECT CASE :'component'
     WHEN 'app' THEN to_regclass('public.users') IS NOT NULL
@@ -112,24 +107,42 @@ provision() {
 apply_component() {
     target=$1
     component=$2
-    migrator=$3
-    migration="$root/migrations/0001/$component.sql"
-    checksum=$(checksum_for "$component")
+    version=$3
+    migrator=$4
+    migration="$root/migrations/$version/$component.sql"
+    checksum=$(checksum_for "$version" "$component")
     psql_db "$target" --single-transaction \
         --set component="$component" --set target_db="$target" \
-        --set version=0001 --set checksum="$checksum" --set migration_file="$migration" \
+        --set version="$version" --set checksum="$checksum" --set migration_file="$migration" \
         --set migrator="$migrator" --set app_runtime="${APP_RUNTIME_USER:-unused}" \
         --set analytics_reader="$ANALYTICS_READER_USER" --set analytics_writer="$ANALYTICS_WRITER_USER" \
         --set grafana="$GRAFANA_DB_USER" -f "$root/scripts/apply.sql"
+}
+
+migrate_component() {
+    target=$1
+    component=$2
+    migrator=$3
+    current=$(psql_db "$target" -Atqc "
+        SELECT COALESCE((SELECT version FROM nss_schema.version
+                         WHERE component = '$component'), '0000')
+    " 2>/dev/null || printf '0000')
+    for version in $(find "$root/migrations" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort); do
+        if [ -f "$root/migrations/$version/$component.sql" ]; then
+            if [ "$version" -gt "$current" ]; then
+                apply_component "$target" "$component" "$version" "$migrator"
+            fi
+        fi
+    done
 }
 
 migrate() {
     if [ "$components" = all ]; then check_new_database "$POSTGRES_APP_DB" app; fi
     check_new_database "$POSTGRES_DB" analytics
     if [ "$components" = all ]; then
-        apply_component "$POSTGRES_APP_DB" app "$APP_MIGRATOR_USER"
+        migrate_component "$POSTGRES_APP_DB" app "$APP_MIGRATOR_USER"
     fi
-    apply_component "$POSTGRES_DB" analytics "$ANALYTICS_MIGRATOR_USER"
+    migrate_component "$POSTGRES_DB" analytics "$ANALYTICS_MIGRATOR_USER"
 }
 
 name "$POSTGRES_DB"
