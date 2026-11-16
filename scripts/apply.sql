@@ -67,6 +67,8 @@ GRANT USAGE ON SCHEMA public TO :"app_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.users, public.user_first_access TO :"app_runtime";
 GRANT USAGE ON SEQUENCE public.users_id_seq, public.user_first_access_id_seq TO :"app_runtime";
 \else
+GRANT USAGE ON SCHEMA nss_schema TO :"analytics_writer";
+GRANT SELECT ON nss_schema.version TO :"analytics_writer";
 GRANT CONNECT ON DATABASE :"target_db" TO :"analytics_reader", :"analytics_writer", :"grafana";
 REVOKE ALL ON SCHEMA analytics, analytics_animal FROM :"analytics_reader", :"analytics_writer", :"grafana";
 REVOKE ALL ON ALL TABLES IN SCHEMA analytics, analytics_animal FROM :"analytics_reader", :"analytics_writer", :"grafana";
