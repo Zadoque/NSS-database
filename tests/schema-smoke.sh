@@ -48,8 +48,21 @@ test "$before" = "$after"
 
 migrate nss_analytics nss_app provision
 migrate nss_analytics nss_app migrate
-test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:0001'
-test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:0002'
+test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:0007'
+test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:0003'
+
+# Upgrade an actually versioned app database without replaying its old DDL.
+sql postgres -c 'CREATE DATABASE nss_upgrade'
+docker exec -i "$name" psql -X -v ON_ERROR_STOP=1 -q -U smoke_admin -d nss_upgrade \
+    < migrations/0001/app.sql
+upgrade_checksum=$(sha256sum migrations/0001/app.sql | cut -d ' ' -f 1)
+sql nss_upgrade -c "CREATE SCHEMA nss_schema; CREATE TABLE nss_schema.version (component text PRIMARY KEY, version text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()); INSERT INTO nss_schema.version(component, version, checksum) VALUES ('app', '0001', '$upgrade_checksum');"
+migrate nss_upgrade nss_upgrade provision
+sql nss_upgrade -c "ALTER TABLE public.users OWNER TO smoke_app_migrator; ALTER TABLE public.user_first_access OWNER TO smoke_app_migrator; ALTER SEQUENCE public.users_id_seq OWNER TO smoke_app_migrator; ALTER SEQUENCE public.user_first_access_id_seq OWNER TO smoke_app_migrator; INSERT INTO public.users(email) VALUES ('upgrade-preserved@nss.test');"
+migrate nss_upgrade nss_upgrade migrate
+test "$(sql nss_upgrade -c "SELECT email FROM public.users WHERE email='upgrade-preserved@nss.test'")" = 'upgrade-preserved@nss.test'
+test "$(sql nss_upgrade -c "SELECT version FROM nss_schema.version WHERE component='app'")" = '0007'
+
 test "$(sql nss_analytics -c "SELECT to_regclass('public.users') IS NULL AND NOT has_database_privilege('smoke_app', 'nss_analytics', 'CONNECT')")" = t
 test "$(sql nss_app -c "SELECT to_regnamespace('analytics') IS NULL AND NOT has_database_privilege('smoke_writer', 'nss_app', 'CONNECT')")" = t
 
@@ -84,14 +97,40 @@ BEGIN
       = 'smoke_analytics_migrator';
   ASSERT (SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='users')
       = 'smoke_app_migrator';
+  ASSERT (SELECT count(*) FROM identity.roles) = 9;
+  ASSERT to_regclass('veterinary.notifications') IS NOT NULL;
+  ASSERT to_regclass('municipal.uploads') IS NOT NULL;
+  ASSERT to_regclass('cms.posts') IS NOT NULL;
+  ASSERT to_regclass('bulletins.issues') IS NOT NULL;
+  ASSERT to_regclass('messaging.outbox') IS NOT NULL;
+  ASSERT to_regclass('messaging.email_template_versions') IS NOT NULL;
+  ASSERT to_regclass('analytics_animal.fato_clinical') IS NOT NULL;
+  ASSERT has_table_privilege('smoke_reader', 'analytics_animal.fato_clinical', 'SELECT');
+  ASSERT NOT has_table_privilege('smoke_reader', 'analytics_animal.fato_clinical', 'INSERT');
+  ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE status='ACTIVE') = 10;
 END $$;
 
 SET ROLE smoke_app;
 INSERT INTO public.users (email) VALUES ('smoke@example.invalid');
+SELECT authorization_version = 0 FROM public.users WHERE email = 'smoke@example.invalid';
+INSERT INTO identity.user_roles(user_id, role_id)
+SELECT u.id, r.id FROM public.users u, identity.roles r
+WHERE u.email = 'smoke@example.invalid' AND r.code = 'USUARIO_COMUM';
+SELECT authorization_version = 1 FROM public.users WHERE email = 'smoke@example.invalid';
+INSERT INTO public.users (email) VALUES ('chief@example.invalid');
+INSERT INTO identity.user_roles(user_id, role_id)
+SELECT u.id, r.id FROM public.users u, identity.roles r
+WHERE u.email = 'chief@example.invalid' AND r.code = 'CHEFE_GERAL';
 RESET ROLE;
 SET ROLE smoke_writer;
 INSERT INTO analytics_animal.fato_esporo (data_notificacao, especie, sexo_animal, idade_animal, castrado)
 VALUES (timestamp '2026-01-01', 'Felino', 'F', '2 anos', 'Sim');
+INSERT INTO analytics_animal.fato_clinical
+    (source_dataset, geographic_basis, disease_code, date_status, territory_basis,
+     species_code, sex_code, age_band, breed, is_mixed_breed, cases_total, batch_id)
+VALUES ('VET_NOTIFICATION_CLINICAL', 'VERIFIED_CLINICAL_NOTIFICATION', 'ESPORO',
+        'UNKNOWN_DATE', 'UNKNOWN_TERRITORY', 1, 'i', 'Não informado',
+        'Não informado', false, 1, 'clinical-smoke');
 INSERT INTO analytics.dim_doenca VALUES ('DENG', 'Dengue');
 INSERT INTO analytics.dim_municipio VALUES ('3304557', 'Rio de Janeiro', '33', 'Rio de Janeiro');
 INSERT INTO analytics.fato_casos (disease_codigo, ano, mes, cd_mun, cases_total, batch_id)
@@ -107,9 +146,15 @@ END $$;
 RESET ROLE;
 SQL
 
+if sql nss_combined -c "SET ROLE smoke_app; UPDATE identity.user_roles SET status='REVOKED', revoked_at=now() WHERE user_id=(SELECT id FROM public.users WHERE email='chief@example.invalid');" >"$tmp/last-chief.log" 2>&1; then
+    printf 'Migração permitiu remover o último CHEFE_GERAL\n' >&2
+    exit 1
+fi
+grep -q 'último CHEFE_GERAL' "$tmp/last-chief.log"
+
 printf '\n-- checksum alterado\n' > "$tmp/modified.sql"
 if docker run --rm --network "$name" --env-file "$tmp/roles.env" \
-    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/0001/app.sql:ro" \
+    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/0007/app.sql:ro" \
     "$image" migrate > "$tmp/checksum.log" 2>&1; then
     printf 'Migração aceitou checksum divergente\n' >&2
     exit 1
@@ -131,4 +176,8 @@ if migrate nss_app nss_app migrate > "$tmp/mixed-legacy.log" 2>&1; then
 fi
 grep -q 'Banco legado detectado' "$tmp/mixed-legacy.log"
 test "$(sql nss_app -c "SELECT count(*) FROM nss_schema.version WHERE component = 'analytics'")" = 0
-printf 'Schema 0002: alvos juntos e separados, grants, reexecução e proteção de versão conferidos.\n'
+printf 'Schema 0005: domínios, conteúdo editorial, grants, reexecução, trigger de autorização e proteção de versão conferidos.\n'
+test "$(sql nss_analytics -c "SELECT count(*) FROM analytics_animal.fato_clinical")" = 0
+printf 'Migration analytics 0003: Gold clínica independente e permissões de menor privilégio conferidas.\n'
+test "$(sql nss_app -c "SELECT count(*) FROM messaging.outbox WHERE payload ? 'token'")" = 0
+printf 'Migration 0006/0007: tokens legados redigidos e dez templates ativos com hashes conferidos.\n'

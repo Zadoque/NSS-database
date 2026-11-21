@@ -128,9 +128,17 @@ migrate_component() {
                          WHERE component = '$component'), '0000')
     " 2>/dev/null || printf '0000')
     if [ "$current" != 0000 ] && [ -f "$root/migrations/$current/$component.sql" ]; then
-        # Revalida o checksum da versão já instalada antes de aplicar um
-        # upgrade; um artefato alterado não pode passar silenciosamente.
-        apply_component "$target" "$component" "$current" "$migrator"
+        # Validate the installed artifact without replaying an old migration.
+        # Older migrations may be intentionally non-idempotent; only newer
+        # versions are applied below.
+        expected_checksum=$(checksum_for "$current" "$component")
+        installed_checksum=$(psql_db "$target" -Atqc "
+            SELECT checksum FROM nss_schema.version WHERE component = '$component'
+        ")
+        if [ "$installed_checksum" != "$expected_checksum" ]; then
+            printf 'Falha de checksum da configuração: migration %s/%s diverge do artefato instalado.\n' "$current" "$component" >&2
+            exit 1
+        fi
     fi
     for migration_dir in "$root"/migrations/*; do
         [ -d "$migration_dir" ] || continue

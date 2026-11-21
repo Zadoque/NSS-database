@@ -41,6 +41,7 @@ DO $$ BEGIN RAISE EXCEPTION 'Banco legado detectado. A migração foi abortada.'
 \endif
 \if :application
 GRANT USAGE, CREATE ON SCHEMA public TO :"migrator";
+GRANT CREATE ON DATABASE :"target_db" TO :"migrator";
 \else
 GRANT CREATE ON DATABASE :"target_db" TO :"migrator";
 \endif
@@ -58,6 +59,7 @@ SET version = EXCLUDED.version, checksum = EXCLUDED.checksum, applied_at = now()
 \endif
 
 \if :application
+REVOKE CREATE ON DATABASE :"target_db" FROM :"migrator";
 GRANT CONNECT ON DATABASE :"target_db" TO :"app_runtime";
 REVOKE ALL ON public.users, public.user_first_access FROM :"analytics_reader", :"analytics_writer", :"grafana";
 REVOKE ALL ON SEQUENCE public.users_id_seq, public.user_first_access_id_seq
@@ -87,6 +89,12 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA analytics TO :"analytics_writer";
 GRANT USAGE ON SCHEMA analytics_animal TO :"analytics_writer";
 GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.fato_esporo TO :"analytics_writer";
 GRANT USAGE ON SEQUENCE analytics_animal.fato_esporo_id_seq TO :"analytics_writer";
+SELECT to_regclass('analytics_animal.fato_clinical') IS NOT NULL AS clinical_table \gset
+\if :clinical_table
+GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.fato_clinical TO :"analytics_writer";
+GRANT USAGE ON SEQUENCE analytics_animal.fato_clinical_id_seq TO :"analytics_writer";
+GRANT SELECT ON analytics_animal.fato_clinical TO :"analytics_reader", :"grafana";
+\endif
 GRANT SELECT ON analytics.pipeline_execution_metrics, analytics.pipeline_publications,
     analytics.pipeline_current_publication TO :"grafana";
 \if :metadata_tables
