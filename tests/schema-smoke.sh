@@ -48,7 +48,7 @@ test "$before" = "$after"
 
 migrate nss_analytics nss_app provision
 migrate nss_analytics nss_app migrate
-test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:0007'
+test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:0009'
 test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:0003'
 
 # Upgrade an actually versioned app database without replaying its old DDL.
@@ -61,7 +61,7 @@ migrate nss_upgrade nss_upgrade provision
 sql nss_upgrade -c "ALTER TABLE public.users OWNER TO smoke_app_migrator; ALTER TABLE public.user_first_access OWNER TO smoke_app_migrator; ALTER SEQUENCE public.users_id_seq OWNER TO smoke_app_migrator; ALTER SEQUENCE public.user_first_access_id_seq OWNER TO smoke_app_migrator; INSERT INTO public.users(email) VALUES ('upgrade-preserved@nss.test');"
 migrate nss_upgrade nss_upgrade migrate
 test "$(sql nss_upgrade -c "SELECT email FROM public.users WHERE email='upgrade-preserved@nss.test'")" = 'upgrade-preserved@nss.test'
-test "$(sql nss_upgrade -c "SELECT version FROM nss_schema.version WHERE component='app'")" = '0007'
+test "$(sql nss_upgrade -c "SELECT version FROM nss_schema.version WHERE component='app'")" = '0009'
 
 test "$(sql nss_analytics -c "SELECT to_regclass('public.users') IS NULL AND NOT has_database_privilege('smoke_app', 'nss_analytics', 'CONNECT')")" = t
 test "$(sql nss_app -c "SELECT to_regnamespace('analytics') IS NULL AND NOT has_database_privilege('smoke_writer', 'nss_app', 'CONNECT')")" = t
@@ -108,6 +108,13 @@ BEGIN
   ASSERT has_table_privilege('smoke_reader', 'analytics_animal.fato_clinical', 'SELECT');
   ASSERT NOT has_table_privilege('smoke_reader', 'analytics_animal.fato_clinical', 'INSERT');
   ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE status='ACTIVE') = 10;
+  ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE status='ACTIVE' AND template_key IN ('INVITATION','VERIFY_EMAIL') AND plain_text_template LIKE '%{{actionUrl}}%' AND html_template LIKE '%{{actionUrl}}%') = 2;
+  ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE template_key IN ('INVITATION','VERIFY_EMAIL') AND version=1 AND status='RETIRED') = 2;
+  ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE status='ACTIVE' AND template_key IN ('INVITATION','VERIFY_EMAIL') AND content_sha256 = encode(sha256(convert_to(subject_template,'UTF8') || decode('00','hex') || convert_to(plain_text_template,'UTF8') || decode('00','hex') || convert_to(html_template,'UTF8')), 'hex')) = 2;
+  ASSERT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'SELECT');
+  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'INSERT');
+  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'UPDATE');
+  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'DELETE');
 END $$;
 
 SET ROLE smoke_app;
@@ -154,7 +161,7 @@ grep -q 'último CHEFE_GERAL' "$tmp/last-chief.log"
 
 printf '\n-- checksum alterado\n' > "$tmp/modified.sql"
 if docker run --rm --network "$name" --env-file "$tmp/roles.env" \
-    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/0007/app.sql:ro" \
+    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/0009/app.sql:ro" \
     "$image" migrate > "$tmp/checksum.log" 2>&1; then
     printf 'Migração aceitou checksum divergente\n' >&2
     exit 1
@@ -180,4 +187,5 @@ printf 'Schema 0005: domínios, conteúdo editorial, grants, reexecução, trigg
 test "$(sql nss_analytics -c "SELECT count(*) FROM analytics_animal.fato_clinical")" = 0
 printf 'Migration analytics 0003: Gold clínica independente e permissões de menor privilégio conferidas.\n'
 test "$(sql nss_app -c "SELECT count(*) FROM messaging.outbox WHERE payload ? 'token'")" = 0
-printf 'Migration 0006/0007: tokens legados redigidos e dez templates ativos com hashes conferidos.\n'
+test "$(sql nss_app -c "SELECT count(*) FROM messaging.outbox WHERE status='SENT' AND payload ? 'tokenCiphertext'")" = 0
+printf 'Migration 0006/0007/0008/0009: tokens em claro ausentes, ciphertext removido após envio, links dos templates e grants de runtime conferidos.\n'
