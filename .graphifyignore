@@ -1,0 +1,5 @@
+# Dumps e artefatos locais não representam o schema do NSS
+*.dump
+*.sql.gz
+tmp/
+backups/
