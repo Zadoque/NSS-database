@@ -102,6 +102,10 @@ provision() {
     role "$ANALYTICS_WRITER_USER" ANALYTICS_WRITER_PASSWORD
     role "$ANALYTICS_MIGRATOR_USER" ANALYTICS_MIGRATOR_PASSWORD
     role "$GRAFANA_DB_USER" GRAFANA_DB_PASSWORD
+    if [ "$components" = all ]; then
+        reconcile_permissions "$POSTGRES_APP_DB" app "$APP_MIGRATOR_USER"
+    fi
+    reconcile_permissions "$POSTGRES_DB" analytics "$ANALYTICS_MIGRATOR_USER"
 }
 
 apply_component() {
@@ -117,6 +121,15 @@ apply_component() {
         --set migrator="$migrator" --set app_runtime="${APP_RUNTIME_USER:-unused}" \
         --set analytics_reader="$ANALYTICS_READER_USER" --set analytics_writer="$ANALYTICS_WRITER_USER" \
         --set grafana="$GRAFANA_DB_USER" -f "$root/scripts/apply.sql"
+}
+
+reconcile_permissions() {
+    target=$1
+    component=$2
+    migrator=$3
+    current=$(psql_db "$target" -Atqc "SELECT version FROM nss_schema.version WHERE component = '$component'" 2>/dev/null || true)
+    [ -n "$current" ] || return 0
+    apply_component "$target" "$component" "$current" "$migrator"
 }
 
 migrate_component() {

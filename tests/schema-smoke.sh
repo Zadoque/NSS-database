@@ -176,6 +176,11 @@ END $$;
 RESET ROLE;
 SQL
 
+sql nss_combined -c "REVOKE USAGE ON SCHEMA analytics_animal FROM smoke_reader"
+test "$(sql nss_combined -c "SELECT has_schema_privilege('smoke_reader','analytics_animal','USAGE')")" = f
+migrate nss_combined nss_combined provision
+test "$(sql nss_combined -c "SELECT has_schema_privilege('smoke_reader','analytics_animal','USAGE')")" = t
+
 if sql nss_combined -c "SET ROLE smoke_app; UPDATE identity.user_roles SET status='REVOKED', revoked_at=now() WHERE user_id=(SELECT id FROM public.users WHERE email='chief@example.invalid');" >"$tmp/last-chief.log" 2>&1; then
     printf 'Migração permitiu remover o último CHEFE_GERAL\n' >&2
     exit 1
