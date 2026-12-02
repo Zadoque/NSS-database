@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-image=${NSS_DATABASE_IMAGE:-nss-database:0010}
+image=${NSS_DATABASE_IMAGE:-nss-database:0001}
 pg_image=${POSTGRES_TEST_IMAGE:-postgres:16-alpine}
 name="nss-schema-smoke-$$"
 tmp=$(mktemp -d)
