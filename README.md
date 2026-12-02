@@ -13,6 +13,10 @@ coerentes entre banco, Java e pipeline.
 
 Documentação e contrato do banco de dados da plataforma NSS (Sala de Situação de Saúde).
 
+As migrations analytics 0004 e 0005 materializam metadata veterinária e publicam
+a Gold histórica ESPORO em read model municipal independente. A migration app
+0010 concede ao analytics reader somente leitura da view clínica validada.
+
 Este repositório mantém os schemas operacional e analítico, o provisionamento das roles e os testes do contrato do banco. A migration 0002 acrescenta `analytics.pipeline_metadata_current`, catálogo pequeno usado por `/metadata`, e `analytics.pipeline_metadata_history`, trilha imutável por `batch_id`. O job central aplica upgrades versionados e registra o checksum em `nss_schema.version`. Schemas legados sem histórico central são rejeitados e exigem migração de dados própria.
 
 ## Repositórios relacionados

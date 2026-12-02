@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-image=${NSS_DATABASE_IMAGE:-nss-database:0001}
+image=${NSS_DATABASE_IMAGE:-nss-database:0010}
 pg_image=${POSTGRES_TEST_IMAGE:-postgres:16-alpine}
 name="nss-schema-smoke-$$"
 tmp=$(mktemp -d)
@@ -48,8 +48,9 @@ test "$before" = "$after"
 
 migrate nss_analytics nss_app provision
 migrate nss_analytics nss_app migrate
-test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:0009'
-test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:0003'
+test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:0010'
+test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:0005'
+test "$(sql nss_app -c "SELECT has_database_privilege('smoke_reader','nss_app','CONNECT') AND has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_record_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_event_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','clinic_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','validated_at','SELECT') AND NOT has_table_privilege('smoke_reader','veterinary.v_ingestion_eligible','INSERT')")" = t
 
 # Upgrade an actually versioned app database without replaying its old DDL.
 sql postgres -c 'CREATE DATABASE nss_upgrade'
@@ -61,7 +62,7 @@ migrate nss_upgrade nss_upgrade provision
 sql nss_upgrade -c "ALTER TABLE public.users OWNER TO smoke_app_migrator; ALTER TABLE public.user_first_access OWNER TO smoke_app_migrator; ALTER SEQUENCE public.users_id_seq OWNER TO smoke_app_migrator; ALTER SEQUENCE public.user_first_access_id_seq OWNER TO smoke_app_migrator; INSERT INTO public.users(email) VALUES ('upgrade-preserved@nss.test');"
 migrate nss_upgrade nss_upgrade migrate
 test "$(sql nss_upgrade -c "SELECT email FROM public.users WHERE email='upgrade-preserved@nss.test'")" = 'upgrade-preserved@nss.test'
-test "$(sql nss_upgrade -c "SELECT version FROM nss_schema.version WHERE component='app'")" = '0009'
+test "$(sql nss_upgrade -c "SELECT version FROM nss_schema.version WHERE component='app'")" = '0010'
 
 test "$(sql nss_analytics -c "SELECT to_regclass('public.users') IS NULL AND NOT has_database_privilege('smoke_app', 'nss_analytics', 'CONNECT')")" = t
 test "$(sql nss_app -c "SELECT to_regnamespace('analytics') IS NULL AND NOT has_database_privilege('smoke_writer', 'nss_app', 'CONNECT')")" = t
@@ -99,14 +100,26 @@ BEGIN
       = 'smoke_app_migrator';
   ASSERT (SELECT count(*) FROM identity.roles) = 9;
   ASSERT to_regclass('veterinary.notifications') IS NOT NULL;
+  ASSERT has_database_privilege('smoke_reader', 'nss_combined', 'CONNECT');
+  ASSERT has_schema_privilege('smoke_reader', 'veterinary', 'USAGE');
+  ASSERT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'source_record_id', 'SELECT');
+  ASSERT NOT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'source_event_id', 'SELECT');
+  ASSERT NOT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'clinic_id', 'SELECT');
+  ASSERT NOT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'validated_at', 'SELECT');
+  ASSERT NOT has_table_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'INSERT');
   ASSERT to_regclass('municipal.uploads') IS NOT NULL;
   ASSERT to_regclass('cms.posts') IS NOT NULL;
   ASSERT to_regclass('bulletins.issues') IS NOT NULL;
   ASSERT to_regclass('messaging.outbox') IS NOT NULL;
   ASSERT to_regclass('messaging.email_template_versions') IS NOT NULL;
   ASSERT to_regclass('analytics_animal.fato_clinical') IS NOT NULL;
+  ASSERT to_regclass('analytics_animal.fato_esporo_historical') IS NOT NULL;
   ASSERT has_table_privilege('smoke_reader', 'analytics_animal.fato_clinical', 'SELECT');
+  ASSERT has_table_privilege('smoke_reader', 'analytics_animal.fato_esporo_historical', 'SELECT');
   ASSERT NOT has_table_privilege('smoke_reader', 'analytics_animal.fato_clinical', 'INSERT');
+  ASSERT has_table_privilege('smoke_reader', 'analytics_animal.pipeline_metadata_current', 'SELECT');
+  ASSERT has_table_privilege('smoke_reader', 'analytics_animal.pipeline_metadata_history', 'SELECT');
+  ASSERT NOT has_table_privilege('smoke_reader', 'analytics_animal.pipeline_metadata_current', 'INSERT');
   ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE status='ACTIVE') = 10;
   ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE status='ACTIVE' AND template_key IN ('INVITATION','VERIFY_EMAIL') AND plain_text_template LIKE '%{{actionUrl}}%' AND html_template LIKE '%{{actionUrl}}%') = 2;
   ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE template_key IN ('INVITATION','VERIFY_EMAIL') AND version=1 AND status='RETIRED') = 2;
@@ -132,6 +145,14 @@ RESET ROLE;
 SET ROLE smoke_writer;
 INSERT INTO analytics_animal.fato_esporo (data_notificacao, especie, sexo_animal, idade_animal, castrado)
 VALUES (timestamp '2026-01-01', 'Felino', 'F', '2 anos', 'Sim');
+INSERT INTO analytics_animal.fato_esporo_historical
+    (source_dataset, notification_municipality_ibge, notification_date, ano, mes, date_status,
+     species_code, species_label, sex_code, sex_label, castration_code,
+     castration_label, age_band_code, age_band, raw_breed, normalized_breed,
+     raw_cnes, cnes_validation_status, cases_total, batch_id)
+VALUES ('ESPORO_HISTORICAL_GABRIEL', '3301009', date '2026-01-01', 2026, 1, 'AVAILABLE', 1, 'Felino',
+        'F', 'Femea', 2, 'Sim', 0, 'Não informado', 'SRD', 'SRD',
+        '6298109', 'VALIDATED', 1, 'smoke-historical');
 INSERT INTO analytics_animal.fato_clinical
     (source_dataset, geographic_basis, disease_code, date_status, territory_basis,
      species_code, sex_code, age_band, breed, is_mixed_breed, cases_total, batch_id)
@@ -161,7 +182,7 @@ grep -q 'último CHEFE_GERAL' "$tmp/last-chief.log"
 
 printf '\n-- checksum alterado\n' > "$tmp/modified.sql"
 if docker run --rm --network "$name" --env-file "$tmp/roles.env" \
-    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/0009/app.sql:ro" \
+    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/0010/app.sql:ro" \
     "$image" migrate > "$tmp/checksum.log" 2>&1; then
     printf 'Migração aceitou checksum divergente\n' >&2
     exit 1
@@ -183,9 +204,9 @@ if migrate nss_app nss_app migrate > "$tmp/mixed-legacy.log" 2>&1; then
 fi
 grep -q 'Banco legado detectado' "$tmp/mixed-legacy.log"
 test "$(sql nss_app -c "SELECT count(*) FROM nss_schema.version WHERE component = 'analytics'")" = 0
-printf 'Schema 0005: domínios, conteúdo editorial, grants, reexecução, trigger de autorização e proteção de versão conferidos.\n'
+printf 'Schema app 0010: domínios, conteúdo editorial, grants, reexecução, trigger de autorização e proteção de versão conferidos.\n'
 test "$(sql nss_analytics -c "SELECT count(*) FROM analytics_animal.fato_clinical")" = 0
-printf 'Migration analytics 0003: Gold clínica independente e permissões de menor privilégio conferidas.\n'
+printf 'Migration analytics 0005: Gold histórica ESPORO, metadata de qualidade e permissões conferidas.\n'
 test "$(sql nss_app -c "SELECT count(*) FROM messaging.outbox WHERE payload ? 'token'")" = 0
 test "$(sql nss_app -c "SELECT count(*) FROM messaging.outbox WHERE status='SENT' AND payload ? 'tokenCiphertext'")" = 0
-printf 'Migration 0006/0007/0008/0009: tokens em claro ausentes, ciphertext removido após envio, links dos templates e grants de runtime conferidos.\n'
+printf 'Migrations app 0006-0010: tokens em claro ausentes, ciphertext removido após envio, links dos templates e grants de runtime conferidos.\n'

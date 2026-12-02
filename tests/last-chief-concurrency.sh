@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-image=${NSS_DATABASE_IMAGE:-nss-database:0001}
+image=${NSS_DATABASE_IMAGE:-nss-database:0010}
 name="nss-last-chief-concurrency-$$"
 tmp=$(mktemp -d)
 cleanup() {

@@ -61,6 +61,7 @@ SET version = EXCLUDED.version, checksum = EXCLUDED.checksum, applied_at = now()
 \if :application
 REVOKE CREATE ON DATABASE :"target_db" FROM :"migrator";
 GRANT CONNECT ON DATABASE :"target_db" TO :"app_runtime";
+GRANT CONNECT ON DATABASE :"target_db" TO :"analytics_reader";
 REVOKE ALL ON public.users, public.user_first_access FROM :"analytics_reader", :"analytics_writer", :"grafana";
 REVOKE ALL ON SEQUENCE public.users_id_seq, public.user_first_access_id_seq
     FROM :"analytics_reader", :"analytics_writer", :"grafana";
@@ -89,11 +90,25 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA analytics TO :"analytics_writer";
 GRANT USAGE ON SCHEMA analytics_animal TO :"analytics_writer";
 GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.fato_esporo TO :"analytics_writer";
 GRANT USAGE ON SEQUENCE analytics_animal.fato_esporo_id_seq TO :"analytics_writer";
+SELECT to_regclass('analytics_animal.fato_esporo_historical') IS NOT NULL AS historical_table \gset
+\if :historical_table
+GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.fato_esporo_historical TO :"analytics_writer";
+GRANT USAGE ON SEQUENCE analytics_animal.fato_esporo_historical_id_seq TO :"analytics_writer";
+GRANT SELECT ON analytics_animal.fato_esporo_historical TO :"analytics_reader", :"grafana";
+\endif
 SELECT to_regclass('analytics_animal.fato_clinical') IS NOT NULL AS clinical_table \gset
 \if :clinical_table
 GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.fato_clinical TO :"analytics_writer";
 GRANT USAGE ON SEQUENCE analytics_animal.fato_clinical_id_seq TO :"analytics_writer";
 GRANT SELECT ON analytics_animal.fato_clinical TO :"analytics_reader", :"grafana";
+SELECT to_regclass('analytics_animal.pipeline_metadata_current') IS NOT NULL
+   AND to_regclass('analytics_animal.pipeline_metadata_history') IS NOT NULL AS animal_metadata_tables \gset
+\if :animal_metadata_tables
+GRANT SELECT ON analytics_animal.pipeline_metadata_current,
+    analytics_animal.pipeline_metadata_history TO :"analytics_reader", :"grafana";
+GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.pipeline_metadata_current,
+    analytics_animal.pipeline_metadata_history TO :"analytics_writer";
+\endif
 \endif
 GRANT SELECT ON analytics.pipeline_execution_metrics, analytics.pipeline_publications,
     analytics.pipeline_current_publication TO :"grafana";
