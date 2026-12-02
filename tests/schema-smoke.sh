@@ -114,6 +114,8 @@ BEGIN
   ASSERT to_regclass('messaging.email_template_versions') IS NOT NULL;
   ASSERT to_regclass('analytics_animal.fato_clinical') IS NOT NULL;
   ASSERT to_regclass('analytics_animal.fato_esporo_historical') IS NOT NULL;
+  ASSERT has_schema_privilege('smoke_reader', 'analytics_animal', 'USAGE');
+  ASSERT NOT has_schema_privilege('smoke_reader', 'analytics_animal', 'CREATE');
   ASSERT has_table_privilege('smoke_reader', 'analytics_animal.fato_clinical', 'SELECT');
   ASSERT has_table_privilege('smoke_reader', 'analytics_animal.fato_esporo_historical', 'SELECT');
   ASSERT NOT has_table_privilege('smoke_reader', 'analytics_animal.fato_clinical', 'INSERT');

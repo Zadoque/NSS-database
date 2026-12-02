@@ -87,7 +87,7 @@ GRANT SELECT ON analytics.pipeline_metadata_current, analytics.pipeline_metadata
 \endif
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA analytics TO :"analytics_writer";
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA analytics TO :"analytics_writer";
-GRANT USAGE ON SCHEMA analytics_animal TO :"analytics_writer";
+GRANT USAGE ON SCHEMA analytics_animal TO :"analytics_reader", :"analytics_writer", :"grafana";
 GRANT SELECT, INSERT, UPDATE, DELETE ON analytics_animal.fato_esporo TO :"analytics_writer";
 GRANT USAGE ON SEQUENCE analytics_animal.fato_esporo_id_seq TO :"analytics_writer";
 SELECT to_regclass('analytics_animal.fato_esporo_historical') IS NOT NULL AS historical_table \gset
