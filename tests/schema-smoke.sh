@@ -48,7 +48,7 @@ test "$before" = "$after"
 
 migrate nss_analytics nss_app provision
 migrate nss_analytics nss_app migrate
-test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:002'
+test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:003'
 test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:001'
 test "$(sql nss_app -c "SELECT has_database_privilege('smoke_reader','nss_app','CONNECT') AND has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_record_id','SELECT') AND has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','notification_municipality_ibge','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_event_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','clinic_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','validated_at','SELECT') AND NOT has_table_privilege('smoke_reader','veterinary.v_ingestion_eligible','INSERT') AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='veterinary.v_ingestion_eligible'::regclass AND attname IN ('municipality_ibge','neighborhood_id') AND NOT attisdropped)")" = t
 
@@ -107,6 +107,12 @@ BEGIN
   ASSERT NOT has_table_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'INSERT');
   ASSERT to_regclass('municipal.uploads') IS NOT NULL;
   ASSERT to_regclass('cms.posts') IS NOT NULL;
+  ASSERT (SELECT count(*) FROM information_schema.columns WHERE table_schema='cms' AND table_name='post_revisions' AND column_name IN ('summary','subtitle','cover_asset_id','credit_mode')) = 4;
+  ASSERT (SELECT is_nullable='NO' FROM information_schema.columns WHERE table_schema='cms' AND table_name='post_revisions' AND column_name='credit_mode');
+  ASSERT (SELECT count(*) FROM information_schema.columns WHERE table_schema='identity' AND table_name='access_requests' AND column_name IN ('requested_permissions','approved_permissions')) = 2;
+  ASSERT EXISTS (SELECT FROM pg_constraint WHERE conrelid='identity.access_requests'::regclass AND conname='ck_access_approved_permissions');
+  ASSERT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='identity.access_requests'::regclass AND tgname='tr_access_request_write_validation' AND NOT tgisinternal);
+  ASSERT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='veterinary' AND table_name='notifications' AND column_name='age_unknown_reason');
   ASSERT to_regclass('bulletins.issues') IS NOT NULL;
   ASSERT to_regclass('messaging.outbox') IS NOT NULL;
   ASSERT to_regclass('messaging.email_template_versions') IS NOT NULL;
@@ -141,6 +147,30 @@ INSERT INTO public.users (email) VALUES ('chief@example.invalid');
 INSERT INTO identity.user_roles(user_id, role_id)
 SELECT u.id, r.id FROM public.users u, identity.roles r
 WHERE u.email = 'chief@example.invalid' AND r.code = 'CHEFE_GERAL';
+INSERT INTO identity.access_requests
+    (id, request_code, email_normalized, applicant_name, justification, desired_role, status, requested_permissions)
+VALUES ('00000000-0000-0000-0000-000000000001', 'NSS-SMOKE-003', 'smoke@example.invalid',
+        'Smoke User', 'Solicitação válida para verificação', 'USUARIO_COMUM',
+        'AWAITING_EMAIL', ARRAY['map.human.view']);
+DO $$
+BEGIN
+  BEGIN
+    UPDATE identity.access_requests
+       SET justification = 'curta'
+     WHERE request_code = 'NSS-SMOKE-003';
+    RAISE EXCEPTION 'migration aceitou justificativa nova curta';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+  BEGIN
+    UPDATE identity.access_requests
+       SET approved_permissions = ARRAY['map.animal.view']
+     WHERE request_code = 'NSS-SMOKE-003';
+    RAISE EXCEPTION 'migration aceitou permissão não solicitada';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+END $$;
 RESET ROLE;
 SET ROLE smoke_writer;
 INSERT INTO analytics_animal.fato_esporo (data_notificacao, especie, sexo_animal, idade_animal, castrado)
@@ -187,7 +217,7 @@ grep -q 'último CHEFE_GERAL' "$tmp/last-chief.log"
 
 printf '\n-- checksum alterado\n' > "$tmp/modified.sql"
 if docker run --rm --network "$name" --env-file "$tmp/roles.env" \
-    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/002/cms.sql:ro" \
+    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/003/editorial-identity-veterinary.sql:ro" \
     "$image" migrate > "$tmp/checksum.log" 2>&1; then
     printf 'Migração aceitou checksum divergente\n' >&2
     exit 1
@@ -217,7 +247,7 @@ if migrate nss_app nss_app migrate > "$tmp/mixed-legacy.log" 2>&1; then
 fi
 grep -q 'Banco legado detectado' "$tmp/mixed-legacy.log"
 test "$(sql nss_app -c "SELECT count(*) FROM nss_schema.version WHERE component = 'analytics'")" = 0
-printf 'Schema app 002: migrations por domínio, constraints cíclicas, grants, reexecução, trigger de autorização e checksum conferidos.\n'
+printf 'Schema app 003: migrations por domínio, constraints cíclicas, grants, reexecução, trigger de autorização e checksum conferidos.\n'
 test "$(sql nss_analytics -c "SELECT count(*) FROM analytics_animal.fato_clinical")" = 0
 printf 'Migration analytics 001: Gold histórica ESPORO, metadata de qualidade e permissões conferidas.\n'
 test "$(sql nss_app -c "SELECT count(*) FROM messaging.outbox WHERE payload ? 'token'")" = 0

@@ -14,7 +14,9 @@ coerentes entre banco, Java e pipeline.
 Documentação e contrato do banco de dados da plataforma NSS (Sala de Situação de Saúde).
 
 As migrations agrupam o estado do banco por domínio. `001/` cria o baseline;
-`002/` acrescenta as constraints cíclicas do CMS e dos boletins. O SQL analítico
+`002/` acrescenta as constraints cíclicas do CMS e dos boletins; `003/` adiciona
+campos de revisão editorial, permissões solicitadas/aprovadas e motivo de idade
+desconhecida, além de validar novas justificativas. O SQL analítico
 fica em `analytics.sql`; os demais arquivos são aplicados ao componente `app`.
 O executor registra uma versão e checksum por componente, calculado sobre todos
 os arquivos SQL daquela versão.
