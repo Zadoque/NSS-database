@@ -18,4 +18,4 @@ jobs:
       - name: Construir a imagem da versão 0001
         run: docker build --tag nss-database:0001 .
       - name: Validar contrato e permissões no PostgreSQL
-        run: tests/schema-smoke.sh
+        run: NSS_DATABASE_IMAGE=nss-database:0001 tests/schema-smoke.sh
