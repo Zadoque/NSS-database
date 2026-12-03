@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-image=${NSS_DATABASE_IMAGE:-nss-database:0001}
+image=${NSS_DATABASE_IMAGE:-nss-database:baseline}
 pg_image=${POSTGRES_TEST_IMAGE:-postgres:16-alpine}
 name="nss-schema-smoke-$$"
 tmp=$(mktemp -d)
@@ -48,24 +48,17 @@ test "$before" = "$after"
 
 migrate nss_analytics nss_app provision
 migrate nss_analytics nss_app migrate
-test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:0010'
-test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:0005'
+test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:002'
+test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:001'
 test "$(sql nss_app -c "SELECT has_database_privilege('smoke_reader','nss_app','CONNECT') AND has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_record_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_event_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','clinic_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','validated_at','SELECT') AND NOT has_table_privilege('smoke_reader','veterinary.v_ingestion_eligible','INSERT')")" = t
-
-# Upgrade an actually versioned app database without replaying its old DDL.
-sql postgres -c 'CREATE DATABASE nss_upgrade'
-docker exec -i "$name" psql -X -v ON_ERROR_STOP=1 -q -U smoke_admin -d nss_upgrade \
-    < migrations/0001/app.sql
-upgrade_checksum=$(sha256sum migrations/0001/app.sql | cut -d ' ' -f 1)
-sql nss_upgrade -c "CREATE SCHEMA nss_schema; CREATE TABLE nss_schema.version (component text PRIMARY KEY, version text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()); INSERT INTO nss_schema.version(component, version, checksum) VALUES ('app', '0001', '$upgrade_checksum');"
-migrate nss_upgrade nss_upgrade provision
-sql nss_upgrade -c "ALTER TABLE public.users OWNER TO smoke_app_migrator; ALTER TABLE public.user_first_access OWNER TO smoke_app_migrator; ALTER SEQUENCE public.users_id_seq OWNER TO smoke_app_migrator; ALTER SEQUENCE public.user_first_access_id_seq OWNER TO smoke_app_migrator; INSERT INTO public.users(email) VALUES ('upgrade-preserved@nss.test');"
-migrate nss_upgrade nss_upgrade migrate
-test "$(sql nss_upgrade -c "SELECT email FROM public.users WHERE email='upgrade-preserved@nss.test'")" = 'upgrade-preserved@nss.test'
-test "$(sql nss_upgrade -c "SELECT version FROM nss_schema.version WHERE component='app'")" = '0010'
 
 test "$(sql nss_analytics -c "SELECT to_regclass('public.users') IS NULL AND NOT has_database_privilege('smoke_app', 'nss_analytics', 'CONNECT')")" = t
 test "$(sql nss_app -c "SELECT to_regnamespace('analytics') IS NULL AND NOT has_database_privilege('smoke_writer', 'nss_app', 'CONNECT')")" = t
+
+if grep -R -n -E '^[[:space:]]*ALTER[[:space:]]+TABLE' migrations/001; then
+    printf 'Baseline 001 contém ALTER TABLE\n' >&2
+    exit 1
+fi
 
 sql nss_combined <<'SQL'
 DO $$
@@ -99,6 +92,9 @@ BEGIN
   ASSERT (SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='users')
       = 'smoke_app_migrator';
   ASSERT (SELECT count(*) FROM identity.roles) = 9;
+  ASSERT (SELECT count(*) FROM pg_constraint WHERE conname IN ('fk_issue_public_revision','fk_post_draft_revision','fk_post_published_revision') AND condeferrable) = 3;
+  ASSERT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='authorization_version');
+  ASSERT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='user_first_access' AND column_name='authorization_version');
   ASSERT to_regclass('veterinary.notifications') IS NOT NULL;
   ASSERT has_database_privilege('smoke_reader', 'nss_combined', 'CONNECT');
   ASSERT has_schema_privilege('smoke_reader', 'veterinary', 'USAGE');
@@ -127,9 +123,9 @@ BEGIN
   ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE template_key IN ('INVITATION','VERIFY_EMAIL') AND version=1 AND status='RETIRED') = 2;
   ASSERT (SELECT count(*) FROM messaging.email_template_versions WHERE status='ACTIVE' AND template_key IN ('INVITATION','VERIFY_EMAIL') AND content_sha256 = encode(sha256(convert_to(subject_template,'UTF8') || decode('00','hex') || convert_to(plain_text_template,'UTF8') || decode('00','hex') || convert_to(html_template,'UTF8')), 'hex')) = 2;
   ASSERT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'SELECT');
-  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'INSERT');
-  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'UPDATE');
-  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'DELETE');
+  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'INSERT'), 'runtime can insert email templates';
+  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'UPDATE'), 'runtime can update email templates';
+  ASSERT NOT has_table_privilege('smoke_app', 'messaging.email_template_versions', 'DELETE'), 'runtime can delete email templates';
 END $$;
 
 SET ROLE smoke_app;
@@ -189,12 +185,20 @@ grep -q 'último CHEFE_GERAL' "$tmp/last-chief.log"
 
 printf '\n-- checksum alterado\n' > "$tmp/modified.sql"
 if docker run --rm --network "$name" --env-file "$tmp/roles.env" \
-    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/0010/app.sql:ro" \
+    -e POSTGRES_DB=nss_combined -v "$tmp/modified.sql:/opt/nss-database/migrations/002/cms.sql:ro" \
     "$image" migrate > "$tmp/checksum.log" 2>&1; then
     printf 'Migração aceitou checksum divergente\n' >&2
     exit 1
 fi
 grep -q 'checksum da configuração' "$tmp/checksum.log"
+
+sql postgres -c 'CREATE DATABASE nss_replaced'
+sql nss_replaced -c "CREATE SCHEMA nss_schema; CREATE TABLE nss_schema.version (component text PRIMARY KEY, version text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()); INSERT INTO nss_schema.version(component, version, checksum) VALUES ('app', '0010', 'old-baseline');"
+if migrate nss_replaced nss_replaced migrate > "$tmp/replaced-baseline.log" 2>&1; then
+    printf 'Migração aceitou versão anterior removida do baseline\n' >&2
+    exit 1
+fi
+grep -q 'Versão instalada app/0010 não está neste baseline' "$tmp/replaced-baseline.log"
 
 sql postgres -c 'CREATE DATABASE nss_legacy'
 sql nss_legacy -c 'CREATE TABLE public.users (id integer)'
@@ -211,9 +215,9 @@ if migrate nss_app nss_app migrate > "$tmp/mixed-legacy.log" 2>&1; then
 fi
 grep -q 'Banco legado detectado' "$tmp/mixed-legacy.log"
 test "$(sql nss_app -c "SELECT count(*) FROM nss_schema.version WHERE component = 'analytics'")" = 0
-printf 'Schema app 0010: domínios, conteúdo editorial, grants, reexecução, trigger de autorização e proteção de versão conferidos.\n'
+printf 'Schema app 002: migrations por domínio, constraints cíclicas, grants, reexecução, trigger de autorização e checksum conferidos.\n'
 test "$(sql nss_analytics -c "SELECT count(*) FROM analytics_animal.fato_clinical")" = 0
-printf 'Migration analytics 0005: Gold histórica ESPORO, metadata de qualidade e permissões conferidas.\n'
+printf 'Migration analytics 001: Gold histórica ESPORO, metadata de qualidade e permissões conferidas.\n'
 test "$(sql nss_app -c "SELECT count(*) FROM messaging.outbox WHERE payload ? 'token'")" = 0
 test "$(sql nss_app -c "SELECT count(*) FROM messaging.outbox WHERE status='SENT' AND payload ? 'tokenCiphertext'")" = 0
-printf 'Migrations app 0006-0010: tokens em claro ausentes, ciphertext removido após envio, links dos templates e grants de runtime conferidos.\n'
+printf 'Baseline app: tokens em claro ausentes, links dos templates e grants de runtime conferidos.\n'

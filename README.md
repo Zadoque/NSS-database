@@ -13,11 +13,20 @@ coerentes entre banco, Java e pipeline.
 
 Documentação e contrato do banco de dados da plataforma NSS (Sala de Situação de Saúde).
 
-As migrations analytics 0004 e 0005 materializam metadata veterinária e publicam
-a Gold histórica ESPORO em read model municipal independente. A migration app
-0010 concede ao analytics reader somente leitura da view clínica validada.
+As migrations agrupam o estado do banco por domínio. `001/` cria o baseline;
+`002/` acrescenta as constraints cíclicas do CMS e dos boletins. O SQL analítico
+fica em `analytics.sql`; os demais arquivos são aplicados ao componente `app`.
+O executor registra uma versão e checksum por componente, calculado sobre todos
+os arquivos SQL daquela versão.
 
-Este repositório mantém os schemas operacional e analítico, o provisionamento das roles e os testes do contrato do banco. A migration 0002 acrescenta `analytics.pipeline_metadata_current`, catálogo pequeno usado por `/metadata`, e `analytics.pipeline_metadata_history`, trilha imutável por `batch_id`. O job central aplica upgrades versionados e registra o checksum em `nss_schema.version`. Schemas legados sem histórico central são rejeitados e exigem migração de dados própria.
+Este repositório mantém os schemas operacional e analítico, o provisionamento
+das roles e os testes do contrato do banco. `analytics.pipeline_metadata_current`
+é o catálogo usado por `/metadata`; `analytics.pipeline_metadata_history`
+mantém a trilha imutável por `batch_id`. O job aplica migrations versionadas e
+registra o checksum de cada componente em `nss_schema.version`. Schemas legados
+sem histórico central são rejeitados e exigem migração de dados própria. Este
+baseline também exige banco vazio; versões da cadeia anterior são recusadas e
+precisam de recriação do banco descartável antes da aplicação.
 
 ## Repositórios relacionados
 
@@ -103,4 +112,8 @@ flowchart LR
   P --> A[Animal facts]
 ```
 
-`migrations/` contém a única migration; `scripts/` provisiona papéis e verifica o schema; `tests/` cobre criação vazia, reexecução e permissões; `documentation/` registra contratos. Java e pipeline consomem o schema centralizado e não mantêm migrations concorrentes.
+`migrations/` contém migrations versionadas por domínio; `scripts/` provisiona
+papéis, aplica os arquivos em ordem determinística e verifica o schema;
+`tests/` cobre criação vazia, reexecução, checksum e permissões;
+`documentation/` registra contratos. Java e pipeline consomem o schema
+centralizado e não mantêm migrations concorrentes.

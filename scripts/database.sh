@@ -44,10 +44,25 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'target_db') \gexec
 SQL
 }
 
-checksum_for() {
+component_files() {
     version=$1
     component=$2
-    sha256sum "$root/migrations/$version/$component.sql" | cut -d ' ' -f 1
+    directory="$root/migrations/$version"
+    [ -d "$directory" ] || return 0
+    if [ "$component" = analytics ]; then
+        [ ! -f "$directory/analytics.sql" ] || printf '%s\n' "migrations/$version/analytics.sql"
+        return
+    fi
+    [ ! -f "$directory/user.sql" ] || printf '%s\n' "migrations/$version/user.sql"
+    find "$directory" -maxdepth 1 -type f -name '*.sql' \
+        ! -name analytics.sql ! -name user.sql -print |
+        LC_ALL=C sort | sed "s#^$root/##"
+}
+
+checksum_for() {
+    component_files "$1" "$2" |
+        (cd "$root" && while IFS= read -r file; do sha256sum "$file"; done) |
+        sha256sum | cut -d ' ' -f 1
 }
 
 check_new_database() {
@@ -113,14 +128,28 @@ apply_component() {
     component=$2
     version=$3
     migrator=$4
-    migration="$root/migrations/$version/$component.sql"
+    files=$(component_files "$version" "$component")
+    if [ -z "$files" ]; then
+        printf 'Migration %s/%s não existe no artefato instalado. Recrie um banco vazio para aplicar o baseline.\n' "$version" "$component" >&2
+        return 1
+    fi
     checksum=$(checksum_for "$version" "$component")
-    psql_db "$target" --single-transaction \
+    migration=$(mktemp)
+    printf '%s\n' "$files" | while IFS= read -r file; do
+        printf '\\i %s\n' "$root/$file"
+    done > "$migration"
+    if psql_db "$target" --single-transaction \
         --set component="$component" --set target_db="$target" \
         --set version="$version" --set checksum="$checksum" --set migration_file="$migration" \
         --set migrator="$migrator" --set app_runtime="${APP_RUNTIME_USER:-unused}" \
         --set analytics_reader="$ANALYTICS_READER_USER" --set analytics_writer="$ANALYTICS_WRITER_USER" \
-        --set grafana="$GRAFANA_DB_USER" -f "$root/scripts/apply.sql"
+        --set grafana="$GRAFANA_DB_USER" -f "$root/scripts/apply.sql"; then
+        rm -f "$migration"
+    else
+        status=$?
+        rm -f "$migration"
+        return "$status"
+    fi
 }
 
 reconcile_permissions() {
@@ -140,7 +169,11 @@ migrate_component() {
         SELECT COALESCE((SELECT version FROM nss_schema.version
                          WHERE component = '$component'), '0000')
     " 2>/dev/null || printf '0000')
-    if [ "$current" != 0000 ] && [ -f "$root/migrations/$current/$component.sql" ]; then
+    if [ "$current" != 0000 ]; then
+        if [ -z "$(component_files "$current" "$component")" ]; then
+            printf 'Versão instalada %s/%s não está neste baseline. Recrie um banco vazio antes de aplicar migrations.\n' "$component" "$current" >&2
+            exit 1
+        fi
         # Validate the installed artifact without replaying an old migration.
         # Older migrations may be intentionally non-idempotent; only newer
         # versions are applied below.
@@ -156,7 +189,7 @@ migrate_component() {
     for migration_dir in "$root"/migrations/*; do
         [ -d "$migration_dir" ] || continue
         version=${migration_dir##*/}
-        if [ -f "$migration_dir/$component.sql" ]; then
+        if [ -n "$(component_files "$version" "$component")" ]; then
             if [ "$version" -gt "$current" ]; then
                 apply_component "$target" "$component" "$version" "$migrator"
             fi
