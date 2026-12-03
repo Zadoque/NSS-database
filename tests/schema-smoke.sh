@@ -50,7 +50,7 @@ migrate nss_analytics nss_app provision
 migrate nss_analytics nss_app migrate
 test "$(sql nss_app -c "SELECT component||':'||version FROM nss_schema.version")" = 'app:002'
 test "$(sql nss_analytics -c "SELECT component||':'||version FROM nss_schema.version")" = 'analytics:001'
-test "$(sql nss_app -c "SELECT has_database_privilege('smoke_reader','nss_app','CONNECT') AND has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_record_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_event_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','clinic_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','validated_at','SELECT') AND NOT has_table_privilege('smoke_reader','veterinary.v_ingestion_eligible','INSERT')")" = t
+test "$(sql nss_app -c "SELECT has_database_privilege('smoke_reader','nss_app','CONNECT') AND has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_record_id','SELECT') AND has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','notification_municipality_ibge','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','source_event_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','clinic_id','SELECT') AND NOT has_column_privilege('smoke_reader','veterinary.v_ingestion_eligible','validated_at','SELECT') AND NOT has_table_privilege('smoke_reader','veterinary.v_ingestion_eligible','INSERT') AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='veterinary.v_ingestion_eligible'::regclass AND attname IN ('municipality_ibge','neighborhood_id') AND NOT attisdropped)")" = t
 
 test "$(sql nss_analytics -c "SELECT to_regclass('public.users') IS NULL AND NOT has_database_privilege('smoke_app', 'nss_analytics', 'CONNECT')")" = t
 test "$(sql nss_app -c "SELECT to_regnamespace('analytics') IS NULL AND NOT has_database_privilege('smoke_writer', 'nss_app', 'CONNECT')")" = t
@@ -99,6 +99,8 @@ BEGIN
   ASSERT has_database_privilege('smoke_reader', 'nss_combined', 'CONNECT');
   ASSERT has_schema_privilege('smoke_reader', 'veterinary', 'USAGE');
   ASSERT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'source_record_id', 'SELECT');
+  ASSERT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'notification_municipality_ibge', 'SELECT');
+  ASSERT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='veterinary.v_ingestion_eligible'::regclass AND attname IN ('municipality_ibge','neighborhood_id') AND NOT attisdropped);
   ASSERT NOT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'source_event_id', 'SELECT');
   ASSERT NOT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'clinic_id', 'SELECT');
   ASSERT NOT has_column_privilege('smoke_reader', 'veterinary.v_ingestion_eligible', 'validated_at', 'SELECT');
@@ -154,7 +156,7 @@ VALUES ('ESPORO_HISTORICAL_GABRIEL', '3301009', date '2026-01-01', 2026, 1, 'AVA
 INSERT INTO analytics_animal.fato_clinical
     (source_dataset, geographic_basis, disease_code, date_status, territory_basis,
      species_code, sex_code, age_band, breed, is_mixed_breed, cases_total, batch_id)
-VALUES ('VET_NOTIFICATION_CLINICAL', 'VERIFIED_CLINICAL_NOTIFICATION', 'ESPORO',
+VALUES ('VET_WEB_VERIFIED', 'NOTIFICATION_MUNICIPALITY', 'ESPORO',
         'UNKNOWN_DATE', 'UNKNOWN_TERRITORY', 1, 'i', 'Não informado',
         'Não informado', false, 1, 'clinical-smoke');
 INSERT INTO analytics.dim_doenca VALUES ('DENG', 'Dengue');

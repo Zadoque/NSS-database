@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS veterinary.notifications (
     notification_date DATE,
     date_missing_reason VARCHAR(80),
     territory_basis VARCHAR(45) NOT NULL CHECK (territory_basis IN ('ANIMAL_RESIDENCE_VERIFIED', 'ANIMAL_EXPOSURE_VERIFIED', 'UNKNOWN_TERRITORY')),
+    notification_municipality_ibge CHAR(7),
     municipality_ibge CHAR(7),
     neighborhood_id VARCHAR(100),
     status VARCHAR(22) NOT NULL CHECK (status IN ('SUBMITTED', 'UNDER_REVIEW', 'VALIDATED', 'REJECTED', 'CANCELLED', 'SUPERSEDED')),
@@ -75,7 +76,8 @@ CREATE TABLE IF NOT EXISTS veterinary.notifications (
     validated_by BIGINT REFERENCES public.users(id) ON DELETE RESTRICT,
     version BIGINT NOT NULL DEFAULT 0,
     CHECK (notification_date IS NOT NULL OR date_missing_reason IS NOT NULL),
-    CHECK (territory_basis = 'UNKNOWN_TERRITORY' OR municipality_ibge IS NOT NULL)
+    CHECK (territory_basis = 'UNKNOWN_TERRITORY' OR municipality_ibge IS NOT NULL),
+    CHECK (notification_municipality_ibge IS NULL OR notification_municipality_ibge ~ '^[0-9]{7}$')
 );
 CREATE INDEX IF NOT EXISTS ix_vet_notification_scope
     ON veterinary.notifications(disease_code, notification_date, status);
@@ -93,8 +95,8 @@ CREATE TABLE IF NOT EXISTS veterinary.notification_events (
 CREATE OR REPLACE VIEW veterinary.v_ingestion_eligible AS
 SELECT n.id AS source_record_id, n.source_event_id, n.clinic_id, n.disease_code,
        n.species_code, n.sex_code, n.castration_code, n.age_band_code,
-       n.breed_name, n.is_mixed_breed, n.notification_date, n.territory_basis,
-       n.municipality_ibge, n.neighborhood_id, n.validated_at
+       n.breed_name, n.is_mixed_breed, n.notification_date,
+       n.notification_municipality_ibge, n.validated_at
 FROM veterinary.notifications n
 WHERE n.status = 'VALIDATED'
   AND NOT EXISTS (
@@ -117,7 +119,7 @@ CREATE TABLE IF NOT EXISTS veterinary.postal_code_cache (
 GRANT USAGE ON SCHEMA veterinary TO :"analytics_reader";
 GRANT SELECT (source_record_id, disease_code, species_code, sex_code,
               castration_code, age_band_code, breed_name, is_mixed_breed,
-              notification_date, territory_basis, municipality_ibge, neighborhood_id)
+              notification_date, notification_municipality_ibge)
 ON veterinary.v_ingestion_eligible TO :"analytics_reader";
 
 GRANT USAGE ON SCHEMA veterinary TO :"app_runtime";

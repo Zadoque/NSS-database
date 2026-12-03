@@ -195,7 +195,7 @@ CREATE TABLE analytics_animal.fato_clinical (
     mes SMALLINT,
     date_status VARCHAR(20) NOT NULL CHECK (date_status IN ('AVAILABLE', 'UNKNOWN_DATE')),
     municipality_ibge CHAR(7),
-    territory_basis VARCHAR(45) NOT NULL CHECK (territory_basis IN ('ANIMAL_RESIDENCE_VERIFIED', 'ANIMAL_EXPOSURE_VERIFIED', 'UNKNOWN_TERRITORY')),
+    territory_basis VARCHAR(45) NOT NULL CHECK (territory_basis IN ('NOTIFICATION_MUNICIPALITY', 'UNKNOWN_TERRITORY')),
     neighborhood_id VARCHAR(100),
     species_code SMALLINT NOT NULL CHECK (species_code BETWEEN 0 AND 2),
     sex_code CHAR(1) NOT NULL,
